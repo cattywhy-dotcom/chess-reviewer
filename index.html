@@ -314,7 +314,7 @@ const LEGEND = {
 };
 // Stockfish 19 lite from the npm CDN. WASM is fast; where the page may not fetch from other sites (as inside Claude)
 // the WASM file cannot load, so the pure JavaScript build takes over, with lighter depths.
-const SF = 'https://cdn.jsdelivr.net/npm/stockfish@19.0.1/bin/';
+const SF = 'engine/';
 const BUILDS = [
   { id: 'wasm', js: SF + 'stockfish-19-lite-single.js', wasm: SF + 'stockfish-19-lite-single.wasm', depth: { fast: 10, std: 14, deep: 18 } },
   { id: 'asm', js: SF + 'stockfish-19-asm.js', depth: { fast: 8, std: 11, deep: 13 } }
@@ -540,6 +540,7 @@ function renderBoardBadge() { if (S.ply && S.review.result(S.ply - 1)) renderBoa
 
 /* ---------------- engine ---------------- */
 function blobWorker(b) {
+  if (location.protocol !== 'file:' && !/claudeusercontent|claude\.ai/.test(location.hostname)) return new Worker(b.js);
   // A worker from a blob: URL may load the engine script from the CDN. The WASM build is instantiated from bytes,
   // so it starts whatever type the .wasm is served with; its address travels in the worker's #hash.
   const pre = b.wasm ? 'WebAssembly.instantiateStreaming=function(r,i){return Promise.resolve(r).then(function(x){return x.arrayBuffer()}).then(function(y){return WebAssembly.instantiate(y,i)})};' : '';
@@ -572,7 +573,7 @@ async function bootEngine() {
     }
     w.terminate();
   }
-  throw new Error('The engine could not start. It loads from cdn.jsdelivr.net: check your connection and reload, or try Chrome, Edge, Firefox or Safari.');
+  throw new Error('The engine could not start. Reload the page, or try Chrome, Edge, Firefox or Safari.');
 }
 function engineCrashed() {
   if (S.engine) { try { S.engine.w.terminate(); } catch (e) {} }
