@@ -163,6 +163,8 @@ button{cursor:pointer}
 .ch h2{font-size:clamp(24px,2.6vw,30px);margin:1px 0 4px}
 .ch p{margin:0}
 .ceval{font:600 16px "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;padding:3px 9px;border-radius:7px;background:var(--bg);border:1px solid var(--line)}
+.idea{margin:8px 0 0;font-size:15px}
+.idea b{font-weight:600;margin-right:6px}
 .cline{margin:12px 0 0;padding-top:10px;border-top:1px solid var(--line);font-size:15px}
 .cline b{font-weight:600;margin-right:6px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
@@ -460,7 +462,7 @@ function renderCoach() {
   const i = S.ply - 1, r = rv.result(i);
   if (!r) { c.innerHTML = '<div class="ch"><div><div class="clab" style="color:var(--mute)">Waiting for the engine</div><h2>' + esc(moveLabel(i)) + '</h2><p>This move has not been reviewed yet.</p></div></div>'; return; }
   const ex = rv.explain(i);
-  c.innerHTML = '<div class="ch">' + badge(r.cls) + '<div><div class="clab" style="color:' + COLOR[r.cls] + '">' + Core.LABEL[r.cls] + '</div><h2>' + esc(ex.head) + '</h2><p>' + esc(ex.body) + '</p></div>' +
+  c.innerHTML = '<div class="ch">' + badge(r.cls) + '<div><div class="clab" style="color:' + COLOR[r.cls] + '">' + Core.LABEL[r.cls] + '</div><h2>' + esc(ex.head) + '</h2><p>' + esc(ex.body) + '</p>' + (ex.idea ? '<p class="idea"><b>The idea</b>' + esc(ex.idea) + '</p>' : '') + (ex.bestIdea ? '<p class="idea"><b>Best move’s idea</b>' + esc(ex.bestIdea) + '</p>' : '') + '</div>' +
     '<span class="ceval" title="Evaluation before and after">' + esc(Core.fmtEval(r.bestCp)) + ' → ' + esc(Core.fmtEval(r.cpAfter)) + '</span></div>' +
     (ex.line && ex.line.length ? '<p class="cline"><b>' + esc(ex.lineLabel) + '</b>' + esc(fmtLine(g.fens[i], ex.line)) + '</p>' : '');
 }

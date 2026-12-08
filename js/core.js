@@ -261,6 +261,126 @@
       });
     };
 
+    /* ---------- the idea behind a move: what it does, in plain words ---------- */
+    function threatsOn(fen, side) {
+      var f = fen.split(' ');
+      f[1] = side; f[3] = '-';
+      var c;
+      try { c = new Chess(f.join(' ')); } catch (e) { return null; }
+      var out = {}, opp = piecesOf(c, other(side));
+      for (var i = 0; i < opp.length; i++) {
+        if (opp[i].type === 'k') continue;
+        if (seeSquare(c, opp[i].sq, 0) > 0) out[opp[i].sq] = opp[i].type;
+      }
+      return out;
+    }
+    function mobility(fen, side, sq) {
+      var f = fen.split(' ');
+      f[1] = side; f[3] = '-';
+      try { return new Chess(f.join(' ')).moves({ square: sq }).length; } catch (e) { return 0; }
+    }
+    function ideaOf(fen, uci, prev) {
+      var c0 = new Chess(fen), mover = c0.turn(), foe = other(mover), wasCheck = c0.inCheck();
+      var c = new Chess(fen), mv = tryMove(c, uci);
+      if (!mv) return null;
+      var after = c.fen(), pn = NAME[mv.piece], out = [];
+      var fullmove = +fen.split(' ')[5] || 1;
+      var file = mv.to.charCodeAt(0) - 97, rank = +mv.to[1];
+      if (mv.san.indexOf('#') >= 0) return 'Delivers checkmate.';
+      if (mv.promotion) out.push('Promotes the pawn to a ' + NAME[mv.promotion] + (mv.captured ? ' and takes the ' + NAME[mv.captured] : '') + '.');
+      else if (mv.captured) {
+        var back = seeSquare(c, mv.to, 0), net = VAL[mv.captured] - back;
+        var recap = prev && prev.captured && prev.to === mv.to;
+        if (recap) out.push('Recaptures the ' + NAME[mv.captured] + '.');
+        else if (back === 0) out.push('Wins the ' + NAME[mv.captured] + '.');
+        else if (net > 0) out.push('Takes the ' + NAME[mv.captured] + ' and comes out ahead in the exchange.');
+        else if (net === 0) out.push('Trades the ' + pn + ' for the ' + NAME[mv.captured] + '.');
+        else out.push('Sacrifices the ' + pn + ' for the ' + NAME[mv.captured] + '.');
+      }
+      if (mv.flags.indexOf('k') >= 0 || mv.flags.indexOf('q') >= 0)
+        out.push('Castles ' + (mv.flags.indexOf('k') >= 0 ? 'kingside' : 'queenside') + ', tucking the king away and bringing a rook into play.');
+      if (wasCheck && !mv.captured) out.push(mv.piece === 'k' ? 'Steps the king out of check.' : 'Gets out of check by blocking with the ' + pn + '.');
+      // new threats created by the move
+      var before = threatsOn(fen, mover), now = threatsOn(after, mover), fresh = [], pawns = [];
+      if (before && now) Object.keys(now).forEach(function (s) {
+        if (before[s] || s === mv.to || c.attackers(s, mover).indexOf(mv.to) < 0) return;
+        (now[s] === 'p' ? pawns : fresh).push(s);
+      });
+      if (fresh.length >= 2) {
+        var viaMoved = fresh;
+        var a = fresh[0], b = fresh[1], pa = c.get(a), pb = c.get(b);
+        var txt = 'the ' + NAME[pa.type] + ' on ' + a + ' and the ' + NAME[pb.type] + ' on ' + b;
+        out.push(viaMoved.length >= 2 ? 'Forks ' + txt + '.' : 'Attacks ' + txt + ' at once.');
+      } else if (fresh.length === 1) out.push('Attacks the ' + NAME[c.get(fresh[0]).type] + ' on ' + fresh[0] + '.');
+      var sac = (!mv.captured && !mv.promotion) ? sacrifice(fen, uci) : null;
+      var gaveCheck = mv.san.indexOf('+') >= 0;
+      if (sac && sac.net >= 2 && sac.piece) out.push((gaveCheck ? 'Gives check, sacrificing the ' : 'Offers the ') + NAME[sac.piece] + (gaveCheck ? '.' : ' as a sacrifice.'));
+      else if (gaveCheck) out.push('Gives check.');
+      // pins against the king
+      if ('bqr'.indexOf(mv.piece) >= 0) {
+        var kg = piecesOf(c, foe).filter(function (p) { return p.type === 'k'; })[0];
+        if (kg) {
+          var tgt = piecesOf(c, foe);
+          for (var i = 0; i < tgt.length; i++) {
+            if (tgt[i].type === 'k' || tgt[i].type === 'p') continue;
+            if (c.attackers(tgt[i].sq, mover).indexOf(mv.to) < 0) continue;
+            var c2 = new Chess(after);
+            c2.remove(tgt[i].sq);
+            if (c2.attackers(kg.sq, mover).indexOf(mv.to) >= 0) { out.push('Pins the ' + NAME[tgt[i].type] + ' on ' + tgt[i].sq + ' to the king.'); break; }
+          }
+        }
+      }
+      // safety
+      if (!mv.captured && mv.piece !== 'k' && mv.piece !== 'p' && riskBefore(fen, mv.from) > 0 && seeSquare(c, mv.to, 0) === 0)
+        out.push('Moves the ' + pn + ' out of danger.');
+      else {
+        var mine = piecesOf(c, mover);
+        for (var j = 0; j < mine.length; j++) {
+          var p = mine[j];
+          if (p.type === 'k' || VAL[p.type] < 3 || p.sq === mv.to) continue;
+          if (riskBefore(fen, p.sq) > 0 && seeSquare(c, p.sq, 0) === 0) { out.push((mv.captured ? 'Saves the ' : 'Protects the ') + NAME[p.type] + ' on ' + p.sq + '.'); break; }
+        }
+        if (!out.length) for (var k2 = 0; k2 < mine.length; k2++) {
+          var pp = mine[k2];
+          if (pp.type === 'k' || pp.sq === mv.to) continue;
+          if (c.attackers(pp.sq, foe).length > 0 && c.attackers(pp.sq, mover).length > c0.attackers(pp.sq, mover).length) { out.push('Supports the ' + NAME[pp.type] + ' on ' + pp.sq + '.'); break; }
+        }
+      }
+      // plans
+      if ((mv.piece === 'n' || mv.piece === 'b') && fullmove <= 12 && mv.from[1] === (mover === 'w' ? '1' : '8'))
+        out.push('Develops the ' + pn + (file >= 2 && file <= 5 && rank >= 3 && rank <= 6 ? ' toward the center.' : '.'));
+      if (mv.piece === 'p' && fullmove <= 10 && mv.flags.indexOf('b') >= 0 && (mv.to[0] === 'd' || mv.to[0] === 'e')) out.push('Stakes a claim in the center with a pawn.');
+      var bd = c.board();
+      if (mv.piece === 'r' && mv.from[0] !== mv.to[0]) {
+        var own = 0, theirs = 0;
+        for (var r = 0; r < 8; r++) { var q = bd[r][file]; if (q && q.type === 'p') { if (q.color === mover) own++; else theirs++; } }
+        if (!own && !theirs) out.push('Puts the rook on an open file.');
+        else if (!own) out.push('Puts the rook on a half-open file, pressuring the enemy pawn there.');
+      }
+      if (mv.piece === 'p' && !mv.captured) {
+        var passed = true;
+        for (var rr = 0; rr < 8; rr++) for (var ff = Math.max(0, file - 1); ff <= Math.min(7, file + 1); ff++) {
+          var sq2 = bd[rr][ff];
+          if (!sq2 || sq2.type !== 'p' || sq2.color === mover) continue;
+          var rk = 8 - rr;
+          if (mover === 'w' ? rk > rank : rk < rank) passed = false;
+        }
+        if (passed && (mover === 'w' ? rank >= 5 : rank <= 4)) out.push('Pushes a passed pawn toward promotion.');
+      }
+      if (mv.piece === 'k' && !wasCheck && mv.flags.indexOf('k') < 0 && mv.flags.indexOf('q') < 0) {
+        var minors = 0;
+        for (var r2 = 0; r2 < 8; r2++) for (var f2 = 0; f2 < 8; f2++) { var z = bd[r2][f2]; if (z && z.type !== 'p' && z.type !== 'k') minors++; }
+        out.push(minors <= 4 ? 'Brings the king toward the action for the endgame.' : 'Shifts the king.');
+      }
+      if (!out.length && pawns.length) out.push(pawns.length === 1 ? 'Attacks the pawn on ' + pawns[0] + '.' : 'Attacks the pawns on ' + pawns.slice(0, 2).join(' and ') + '.');
+      if (!out.length) {
+        var m0 = mobility(fen, mover, mv.from), m1 = mobility(after, mover, mv.to);
+        if (mv.piece !== 'p' && mv.piece !== 'k' && m1 - m0 >= 3) out.push('Activates the ' + pn + ', giving it more room to work.');
+        else out.push('A quiet move with no immediate tactic.');
+      }
+      return out.slice(0, 2).join(' ');
+    }
+
     /* ---------- the review ---------- */
     function terminalCp(game, i) {
       if (i !== game.fens.length - 1 || !game.end) return null;
@@ -453,6 +573,12 @@
         out.line = pvSans(g.fens[i], bestLine, 8);
         out.lineLabel = (r.uci === r.best ? 'Engine line' : 'Best line');
       }
+      if (r.cls !== 'forced') {
+        try {
+          out.idea = ideaOf(g.fens[i], r.uci, i > 0 ? g.moves[i - 1] : null);
+          if (r.best && r.best !== r.uci && ['good', 'excellent', 'inaccuracy', 'mistake', 'miss', 'blunder'].indexOf(r.cls) >= 0) out.bestIdea = ideaOf(g.fens[i], r.best, i > 0 ? g.moves[i - 1] : null);
+        } catch (e) {}
+      }
       return out;
     };
 
@@ -508,7 +634,7 @@
       moveAccuracy: moveAccuracy, gameAccuracy: gameAccuracy, sacrifice: sacrifice, seeSquare: seeSquare,
       lineSwing: lineSwing, pvSans: pvSans, h32: h32, posKey: posKey, Book: Book,
       splitPgn: splitPgn, headers: headers, loadGame: loadGame, parseClock: parseClock,
-      Uci: Uci, Review: Review
+      Uci: Uci, Review: Review, ideaOf: ideaOf
     };
   }
 
